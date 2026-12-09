@@ -1,0 +1,46 @@
+{
+  "night": "demo-night",
+  "startsMs": 1800000000000,
+  "endsMs": 1800000018000,
+  "maxPairGapMs": 60,
+  "maxAngleDeg": 5,
+  "maxCloudPercent": 50,
+  "stations": [
+    {
+      "id": "Pine",
+      "region": "ridge",
+      "maxClockErrorMs": 50,
+      "minTrackPixels": 20,
+      "windows": [
+        {
+          "fromMs": 1800000000100,
+          "untilMs": 1800000009999
+        }
+      ]
+    },
+    {
+      "id": "Bluff",
+      "region": "ridge",
+      "maxClockErrorMs": 50,
+      "minTrackPixels": 20,
+      "windows": [
+        {
+          "fromMs": 1800000000100,
+          "untilMs": 1800000009999
+        }
+      ]
+    },
+    {
+      "id": "West",
+      "region": "western",
+      "maxClockErrorMs": 50,
+      "minTrackPixels": 20,
+      "windows": [
+        {
+          "fromMs": 1800000000100,
+          "untilMs": 1800000009999
+        }
+      ]
+    }
+  ]
+}

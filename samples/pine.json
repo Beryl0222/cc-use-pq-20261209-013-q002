@@ -1,0 +1,45 @@
+[
+  {
+    "type": "open",
+    "station": "Pine",
+    "night": "demo-night",
+    "device": "cam-Pine"
+  },
+  {
+    "type": "sync",
+    "seq": 1,
+    "tick": 0,
+    "utcMs": 1800000000000,
+    "errorMs": 4
+  },
+  {
+    "type": "sky",
+    "seq": 2,
+    "tick": 0,
+    "endTick": 10000,
+    "cloud": 20,
+    "shutter": "open"
+  },
+  {
+    "type": "streak",
+    "seq": 3,
+    "tick": 2000,
+    "event": "arc",
+    "azimuth": 359,
+    "elevation": 30,
+    "pixels": 40,
+    "magnitude": 1.4
+  },
+  {
+    "type": "sync",
+    "seq": 4,
+    "tick": 10000,
+    "utcMs": 1800000010000,
+    "errorMs": 4
+  },
+  {
+    "type": "close",
+    "seq": 5,
+    "tick": 10000
+  }
+]
