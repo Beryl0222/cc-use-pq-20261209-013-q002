@@ -1,7 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { frameBytes } from "./wire/frames.js";
+import { encodeFrameBody, frameBytes, groupFrameBytes } from "./wire/frames.js";
 import { integer, label, object, parsePlan, parseRecord, recordKind, type CaptureRecord } from "./station/schema.js";
 import { explain, loadNight, type CaptureInput } from "./ledger/night.js";
 import { canonical, inspectEvidence, makeEdition, verifyEdition, writeNew } from "./ledger/issue.js";
@@ -13,6 +13,9 @@ const commands = {
   issue: ["plan", "capture", "chunk", "out"],
   verify: ["plan", "capture", "chunk", "edition"],
   explain: ["plan", "capture", "chunk", "id"],
+  bundles: ["plan", "capture", "chunk"],
+  group: ["plan", "capture", "chunk"],
+  groups: ["plan", "capture", "chunk"],
 } as const;
 
 type Command = keyof typeof commands;
@@ -78,12 +81,38 @@ export function chunkValue(text: string): number {
   return integer(Number(text), "chunk width", 1, 1024 * 1024);
 }
 
+function isGroupEnvelope(item: unknown): item is { group?: unknown; members?: unknown } {
+  return typeof item === "object" && item !== null && !Array.isArray(item) &&
+    ("group" in item || ((item as { type?: unknown }).type === "group" && "members" in item));
+}
+
+function encodeGroupEnvelope(item: { group?: unknown; members?: unknown }): Buffer {
+  const listed = item.group ?? item.members;
+  if (!Array.isArray(listed) || listed.length === 0 || listed.length > 64) {
+    throw new Error("group envelope requires between one and sixty-four member records");
+  }
+  const bodies = listed.map(member => {
+    const row = object(member, "group member");
+    if (typeof row.type !== "string" || !Object.hasOwn(recordKind, row.type)) {
+      throw new Error("unknown group member record type");
+    }
+    const kind = recordKind[row.type as CaptureRecord["type"]];
+    const record = parseRecord(kind, row);
+    return encodeFrameBody(kind, Buffer.from(JSON.stringify(record), "utf8"));
+  });
+  return groupFrameBytes(bodies);
+}
+
 function encode(value: unknown): Buffer {
   if (!Array.isArray(value) || value.length > 100000) {
     throw new Error("entries must be a capture record array");
   }
   const frames: Buffer[] = [];
   for (const item of value) {
+    if (isGroupEnvelope(item)) {
+      frames.push(encodeGroupEnvelope(item));
+      continue;
+    }
     const row = object(item, "record");
     if (typeof row.type !== "string" || !Object.hasOwn(recordKind, row.type)) {
       throw new Error("unknown record type");
@@ -150,7 +179,32 @@ export async function run(argv: string[]): Promise<{ value: unknown; exitCode: n
       for (const ref of explanation.evidence) {
         bytes.push({ ...ref, hex: await inspectEvidence(ref, captures) });
       }
-      return { value: { ...explanation, bytes }, exitCode: 0 };
+      const bundleBytes = [];
+      for (const bundle of explanation.bundles) {
+        const ref = { station: bundle.station, span: bundle.span, file: bundle.file };
+        bundleBytes.push({
+          station: bundle.station,
+          ordinal: bundle.ordinal,
+          memberCount: bundle.memberCount,
+          ...bundle.span,
+          hex: await inspectEvidence(ref, captures),
+        });
+      }
+      return { value: { ...explanation, bytes, bundleBytes }, exitCode: 0 };
+    }
+    case "bundles":
+    case "group":
+    case "groups": {
+      return {
+        value: {
+          status: review.status,
+          bundles: review.bundles,
+          merges: review.merges,
+          reviewItems: review.reviewItems,
+          groups: review.groups,
+        },
+        exitCode: 0,
+      };
     }
   }
 }

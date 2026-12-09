@@ -1,6 +1,7 @@
-import type { Capture, Entry, Evidence } from "./ingest.js";
+import type { BundleRef, Capture, Entry, Evidence } from "./ingest.js";
 import { captureEntries } from "./ingest.js";
 import { buildClock, insideWindow, mapTick, type ClockMap, type ClockLookup } from "./clock.js";
+import { contentKey } from "./dedupe.js";
 import type { CaptureEntry, NightPlan, Station } from "./schema.js";
 
 export type Disposition =
@@ -35,6 +36,14 @@ export interface Sighting {
   clock: ClockLookup;
   state: Disposition;
   evidence: { streak: Evidence; sky: Evidence[] };
+  /** Content identity of the streak record, equal across group/single formats. */
+  contentKey: string;
+  /** Every physical span carrying this streak (group member and re-sends). */
+  streakDeliveries: Evidence[];
+  /** Group envelope location when the streak was read as a bundle member. */
+  bundle?: BundleRef;
+  /** Complete de-duplicated evidence list for lookback and explain. */
+  allEvidence: Evidence[];
 }
 
 type SkyMemo = { state: "known" | "sky_unreported" | "sky_overlap"; candidates: Entry<Sky>[] };
@@ -161,9 +170,30 @@ export function screen(capture: Capture, station: Station, plan: NightPlan): Scr
   const clock = buildClock(capture);
   const repeatBySeq = repeatedSightings(capture);
   const sky = new SkyLookup(captureEntries(capture, "sky"));
-  const sightings = captureEntries(capture, "streak").map(({ record, evidence }) => {
+  const sightings = captureEntries(capture, "streak").map(entry => {
+    const { record, evidence } = entry;
     const time = mapTick(clock, record.tick);
     const coverage = sky.at(record.tick);
+    const streakDeliveries: Evidence[] = entry.deliveries.map(delivery => ({
+      station: delivery.station,
+      span: delivery.span,
+      file: delivery.file,
+    }));
+    const bundle = entry.deliveries.find(delivery => delivery.bundle)?.bundle;
+    const skyEvidence = coverage.candidates.map(skyEntry => skyEntry.evidence);
+    const skyDeliveries: Evidence[] = coverage.candidates.flatMap(skyEntry =>
+      skyEntry.deliveries.map(delivery => ({
+        station: delivery.station,
+        span: delivery.span,
+        file: delivery.file,
+      })));
+    const clockExtra = time.status === "calibrated" ? (time.extraEvidence ?? []) : [];
+    const allEvidence: Evidence[] = [
+      ...streakDeliveries,
+      ...skyDeliveries,
+      ...time.evidence,
+      ...clockExtra,
+    ];
     return {
       id: station.id + ":" + record.seq,
       station: station.id,
@@ -176,7 +206,11 @@ export function screen(capture: Capture, station: Station, plan: NightPlan): Scr
       magnitude: record.magnitude,
       clock: time,
       state: disposition(capture.complete, record, time, coverage, station, plan, repeatBySeq.get(record.seq)),
-      evidence: { streak: evidence, sky: coverage.candidates.map(sky => sky.evidence) },
+      evidence: { streak: evidence, sky: skyEvidence },
+      contentKey: contentKey(record),
+      streakDeliveries,
+      bundle,
+      allEvidence,
     };
   });
   return { station: station.id, clock, sightings };

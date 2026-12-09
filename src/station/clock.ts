@@ -9,6 +9,8 @@ export interface Anchor {
   utcMs: number;
   errorMs: number;
   evidence: Evidence;
+  /** All physical deliveries backing this sync anchor (merged re-sends). */
+  deliveries: Evidence[];
 }
 
 export interface ClockWindow {
@@ -24,14 +26,31 @@ export interface ClockMap {
 }
 
 export type ClockLookup =
-  | { status: "calibrated"; centerMs: number; lowerMs: number; upperMs: number; evidence: Evidence[] }
-  | { status: "unbounded" | "contradictory" | "too_wide"; evidence: Evidence[] };
+  | {
+      status: "calibrated";
+      centerMs: number;
+      lowerMs: number;
+      upperMs: number;
+      evidence: Evidence[];
+      extraEvidence?: Evidence[];
+    }
+  | { status: "unbounded" | "contradictory" | "too_wide"; evidence: Evidence[]; extraEvidence?: Evidence[] };
 
 export function buildClock(capture: Capture): ClockMap {
   const groups = new Map<number, Anchor[]>();
-  for (const { record, evidence } of captureEntries(capture, "sync")) {
+  for (const { record, evidence, deliveries } of captureEntries(capture, "sync")) {
     const group = groups.get(record.tick) ?? [];
-    group.push({ tick: record.tick, utcMs: record.utcMs, errorMs: record.errorMs, evidence });
+    group.push({
+      tick: record.tick,
+      utcMs: record.utcMs,
+      errorMs: record.errorMs,
+      evidence,
+      deliveries: deliveries.map(delivery => ({
+        station: delivery.station,
+        span: delivery.span,
+        file: delivery.file,
+      })),
+    });
     groups.set(record.tick, group);
   }
 
@@ -90,21 +109,23 @@ export function mapTick(clock: ClockMap, tick: number): ClockLookup {
       status: "calibrated", centerMs: anchor.utcMs,
       lowerMs: anchor.utcMs - anchor.errorMs, upperMs: anchor.utcMs + anchor.errorMs,
       evidence: [anchor.evidence],
+      extraEvidence: anchor.deliveries.slice(1),
     };
   }
   const window = clock.windows[firstIndex(clock.windows, item => item.right.tick >= tick)];
   if (!window || tick < window.left.tick) {
-    return { status: "unbounded", evidence: [] };
+    return { status: "unbounded", evidence: [], extraEvidence: [] };
   }
   const { left, right, state } = window;
   const evidence = [left.evidence, right.evidence];
+  const extraEvidence = [...left.deliveries.slice(1), ...right.deliveries.slice(1)];
   if (state !== "calibrated") {
-    return { status: state, evidence };
+    return { status: state, evidence, extraEvidence };
   }
   const ratio = (tick - left.tick) / (right.tick - left.tick);
   const centerMs = Math.round(left.utcMs + ratio * (right.utcMs - left.utcMs));
   const error = Math.ceil(left.errorMs * (1 - ratio) + right.errorMs * ratio) + 1;
-  return { status: "calibrated", centerMs, lowerMs: centerMs - error, upperMs: centerMs + error, evidence };
+  return { status: "calibrated", centerMs, lowerMs: centerMs - error, upperMs: centerMs + error, evidence, extraEvidence };
 }
 
 export function insideWindow(window: TimeSpan, lower: number, upper: number): boolean {
